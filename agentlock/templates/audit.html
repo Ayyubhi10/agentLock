@@ -1,0 +1,137 @@
+{% extends 'base.html' %}
+{% block title %}Audit Log{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <div class="eyebrow">SECURITY RECORDS</div>
+    <h1>Audit Log</h1>
+    <p>Search by AgentLock reference (AL-0005), AgentLab correlation ID, tool, or decision, and export filtered CSV records.</p>
+  </div>
+</div>
+
+<form method="get" action="/admin/audit" class="content-panel audit-filters">
+  <div class="filter-grid">
+    <div>
+      <label class="form-label" for="filter-user">User</label>
+      <select class="form-select" id="filter-user" name="user_id">
+        <option value="">All users</option>
+        {% for person in users %}
+        <option value="{{ person.id }}" {% if filters.user_id == person.id %}selected{% endif %}>{{ person.email }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="form-label" for="filter-tool">Tool</label>
+      <select class="form-select" id="filter-tool" name="tool">
+        <option value="">All tools</option>
+        {% for tool in tools %}
+        <option value="{{ tool }}" {% if filters.tool==tool %}selected{% endif %}>{{ tool }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="form-label" for="filter-decision">Status / Decision</label>
+      <select class="form-select" id="filter-decision" name="decision">
+        <option value="">All statuses</option>
+        {% for value in ['ALLOWED','BLOCKED','APPROVAL REQUIRED','APPROVED','REJECTED','EXECUTION_FAILED'] %}
+        <option value="{{ value }}" {% if filters.decision==value %}selected{% endif %}>{{ value }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="form-label" for="filter-risk">Risk level</label>
+      <select class="form-select" id="filter-risk" name="risk">
+        <option value="">All levels</option>
+        {% for value in ['LOW','MEDIUM','HIGH','CRITICAL'] %}
+        <option value="{{ value }}" {% if filters.risk==value %}selected{% endif %}>{{ value }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="form-label" for="filter-start">From</label>
+      <input class="form-control" id="filter-start" type="date" name="start" value="{{ filters.start }}">
+    </div>
+    <div>
+      <label class="form-label" for="filter-end">To</label>
+      <input class="form-control" id="filter-end" type="date" name="end" value="{{ filters.end }}">
+    </div>
+    <div class="filter-search">
+      <label class="form-label" for="filter-q">Search reference or correlation ID</label>
+      <input class="form-control" id="filter-q" name="q" value="{{ filters.q }}" placeholder="AL-0005, AgentLab correlation ID, agent, or keyword">
+    </div>
+  </div>
+  <div class="filter-actions mt-3">
+    <button class="btn btn-primary" type="submit"><i class="fa-solid fa-filter me-1" aria-hidden="true"></i>Apply filters</button>
+    <a class="btn btn-outline-secondary" href="/admin/audit">Reset</a>
+    <a class="btn btn-outline-primary ms-sm-auto" href="/admin/audit.csv?user_id={{ filters.user_id or '' }}&tool={{ filters.tool|urlencode }}&decision={{ filters.decision|urlencode }}&risk={{ filters.risk|urlencode }}&start={{ filters.start|urlencode }}&end={{ filters.end|urlencode }}&q={{ filters.q|urlencode }}">
+      <i class="fa-solid fa-download me-1" aria-hidden="true"></i>Export CSV
+    </a>
+  </div>
+</form>
+
+<section class="content-panel mt-3">
+  <div class="panel-heading">
+    <div>
+      <h2>Recorded events</h2>
+      <p>Showing up to 300 newest events · {{ logs|length }} matching records</p>
+    </div>
+  </div>
+  <div class="table-responsive">
+    <table class="table align-middle">
+      <thead>
+        <tr>
+          <th>Log</th>
+          <th>Time</th>
+          <th>User / Agent</th>
+          <th>Event &amp; Reference</th>
+          <th>Risk</th>
+          <th>Outcome</th>
+          <th>Details</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for log in logs %}
+        {% set item = reqs.get(log.request_id) if log.request_id else none %}
+        {% set meta = meta_by_req.get(log.request_id) if (log.request_id and meta_by_req is defined) else none %}
+        <tr>
+          <td class="mono text-nowrap">LOG-{{ '%05d'|format(log.id) }}</td>
+          <td class="text-nowrap">{{ log.timestamp.strftime('%b %d, %H:%M:%S') }}</td>
+          <td>
+            <div>{{ names.get(log.user_id, 'System') }}</div>
+            {% if item %}<div class="small text-muted">{{ item.agent_name }}</div>{% endif %}
+          </td>
+          <td>
+            <strong>{{ log.event_type }}</strong>
+            {% if item %}
+            <div class="small text-muted">{{ tools_by_req.get(item.id, item.tool_name) if tools_by_req is defined else item.tool_name }} · <a class="mono-link" href="/requests/{{ item.id }}">AL-{{ '%04d'|format(item.id) }}</a></div>
+            {% if item.external_request_id %}<div class="small text-muted mono text-truncate-target" title="{{ item.external_request_id }}">ext: {{ item.external_request_id }}</div>{% endif %}
+            {% endif %}
+          </td>
+          <td class="text-nowrap">{% if item %}<span class="risk risk-{{ item.risk_level|lower }}">{{ item.risk_level }} {{ item.risk_score }}</span>{% else %}—{% endif %}</td>
+          <td>
+            {% if item %}
+            <span class="decision {{ meta.status_class if meta else 'decision-blocked' }}">
+              <i class="fa-solid {{ meta.status_icon if meta else 'fa-circle-info' }}" aria-hidden="true"></i>
+              {{ meta.status_label if meta else item.status|replace('_',' ') }}
+            </span>
+            {% if meta %}
+            <div class="small text-muted mt-1">Policy: {{ meta.policy_decision }} · Review: {{ meta.reviewer_action }}</div>
+            {% endif %}
+            {% else %}—{% endif %}
+          </td>
+          <td class="audit-details-cell">
+            {% if item %}
+            <div class="small mb-1">{{ reasons_by_req.get(item.id, item.decision_reason) if reasons_by_req is defined else item.decision_reason }}</div>
+            <a class="btn btn-sm btn-light" href="/requests/{{ item.id }}">View details</a>
+            {% endif %}
+            <details class="mt-1"><summary class="text-link">Inspect event</summary><pre class="audit-event mt-2">{{ log.event_details }}</pre></details>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" class="text-center py-5 text-muted">No audit events match these filters. Try clearing filters or searching another reference.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

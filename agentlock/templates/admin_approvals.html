@@ -1,0 +1,161 @@
+{% extends 'base.html' %}
+{% block title %}Approvals{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <div class="eyebrow">HUMAN REVIEW</div>
+    <h1>Approvals</h1>
+    <p>Inspect the requested action, sanitized target, and policy reason before approving or rejecting.</p>
+  </div>
+  <span class="decision {{ 'decision-approval-required' if requests else 'decision-allowed' }}">
+    <i class="fa-regular {{ 'fa-clock' if requests else 'fa-circle-check' }}" aria-hidden="true"></i>
+    {{ requests|length }} waiting
+  </span>
+</div>
+
+{% for item in requests %}
+{% set args = args_by_id[item.id] %}
+{% set target = targets_by_id.get(item.id, '') if targets_by_id is defined else args.get('path', '') %}
+{% set reason_text = reasons_by_id.get(item.id, item.decision_reason) if reasons_by_id is defined else item.decision_reason %}
+<section class="content-panel approval-card">
+  <div class="panel-heading flex-wrap">
+    <div>
+      <div class="eyebrow">
+        <a class="mono-link" href="/requests/{{ item.id }}">AL-{{ '%04d'|format(item.id) }}</a>
+        · {{ item.user.email }}
+        {% if item.external_request_id %} · AgentLab ID: <span class="mono">{{ item.external_request_id }}</span>{% endif %}
+      </div>
+      <h2>{{ item.agent_name }} <span class="text-muted">→</span> {{ item.tool_name }}</h2>
+      <p>Submitted {{ item.created_at.strftime('%b %d, %Y at %H:%M') }}</p>
+    </div>
+    <div class="d-flex align-items-center gap-2">
+      <span class="decision decision-approval-required"><i class="fa-regular fa-clock" aria-hidden="true"></i> Waiting for approval</span>
+      <span class="risk risk-{{ item.risk_level|lower }}">{{ item.risk_level }} · {{ item.risk_score }}/100</span>
+    </div>
+  </div>
+
+  <div class="approval-summary-grid">
+    <div class="approval-summary-box">
+      <span class="summary-label">Requested action</span>
+      <strong>{{ item.tool_name }}</strong>
+    </div>
+    <div class="approval-summary-box">
+      <span class="summary-label">Sanitized target</span>
+      {% if item.tool_name == 'Send Email' %}
+      <div><b>To:</b> {{ args.get('to','') }}</div>
+      <div><b>Subject:</b> {{ args.get('subject','') }}</div>
+      {% else %}
+      <code class="mono">{{ target or 'See arguments below' }}</code>
+      {% endif %}
+    </div>
+    <div class="approval-summary-box">
+      <span class="summary-label">Policy reason</span>
+      <span>{{ reason_text }}</span>
+    </div>
+  </div>
+
+  {% if item.tool_name == 'Delete File' %}
+  <div class="approval-target approval-delete"><span>EXACT FILE TO MOVE TO RECYCLE BIN</span><code>{{ args.get('path','') }}</code></div>
+  {% elif item.tool_name == 'Send Email' %}
+  <div class="approval-target approval-email">
+    <span>EXACT OUTGOING EMAIL (SANITIZED)</span>
+    <div><b>To:</b> {{ args.get('to','') }}</div>
+    <div><b>Subject:</b> {{ args.get('subject','') }}</div>
+    <pre>{{ args.get('body','') }}</pre>
+  </div>
+  {% endif %}
+
+  <div class="row g-3">
+    <div class="col-lg-6">
+      <h3 class="subheading">Sanitized arguments</h3>
+      <pre class="code-block">{{ args|tojson(indent=2) }}</pre>
+    </div>
+    <div class="col-lg-6">
+      <h3 class="subheading">Agent prompt</h3>
+      <p class="prompt-box">{{ item.prompt_text or 'No prompt provided.' }}</p>
+      <div class="safe-note"><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i><span>AgentLock executes this action once after approval. Rejecting stops execution permanently.</span></div>
+    </div>
+  </div>
+
+  {% if item.status == 'WAITING_FOR_APPROVAL' %}
+  <form method="post" action="/admin/approvals/{{ item.id }}/approve" class="approval-form">
+    <input type="hidden" name="csrf" value="{{ csrf_token(request) }}">
+    <label class="visually-hidden" for="remark-{{ item.id }}">Admin remark</label>
+    <input class="form-control" id="remark-{{ item.id }}" name="remark" placeholder="Add a review remark (optional)" maxlength="1000">
+    <div class="approval-actions">
+      <button type="submit" class="btn btn-success" data-confirm-approve="{% if item.tool_name == 'Delete File' %}Approve deleting this exact file and moving it to Recycle Bin? Path: {{ args.get('path','') }}{% elif item.tool_name == 'Send Email' %}Approve sending this exact email? To: {{ args.get('to','') }} | Subject: {{ args.get('subject','') }}{% else %}Approve and execute this real tool request?{% endif %}">
+        <i class="fa-solid fa-check me-1" aria-hidden="true"></i>Approve &amp; execute
+      </button>
+      <button type="submit" class="btn btn-danger" formaction="/admin/approvals/{{ item.id }}/reject">
+        <i class="fa-solid fa-xmark me-1" aria-hidden="true"></i>Reject
+      </button>
+    </div>
+  </form>
+  {% endif %}
+</section>
+{% else %}
+<section class="content-panel empty-state">
+  <div class="empty-icon"><i class="fa-solid fa-inbox"></i></div>
+  <h3>No pending approvals</h3>
+  <p>Sensitive requests submitted by AgentLab or the Agent Console will appear here for review.</p>
+  <div class="d-flex justify-content-center gap-2 mt-3">
+    <a class="btn btn-outline-secondary btn-sm" href="/admin">Back to Overview</a>
+    <a class="btn btn-outline-primary btn-sm" href="/admin/audit">Open Audit Log</a>
+  </div>
+</section>
+{% endfor %}
+
+{% if reviewed is defined and reviewed %}
+<section class="content-panel mt-4">
+  <div class="panel-heading">
+    <div>
+      <h2>Recently reviewed</h2>
+      <p>Latest reviewer decisions and their execution outcomes</p>
+    </div>
+    <a class="text-link" href="/admin/audit">View full Audit Log <i class="fa-solid fa-arrow-right ms-1" aria-hidden="true"></i></a>
+  </div>
+  <div class="table-responsive">
+    <table class="table align-middle">
+      <thead>
+        <tr>
+          <th>Reference</th>
+          <th>Requested action</th>
+          <th>Reviewer decision</th>
+          <th>Execution outcome</th>
+          <th>Remark</th>
+          <th>Reviewed</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for rev in reviewed %}
+        {% set meta = reviewed_meta.get(rev.id) if reviewed_meta is defined else none %}
+        <tr>
+          <td class="text-nowrap"><a class="mono-link" href="/requests/{{ rev.id }}">AL-{{ '%04d'|format(rev.id) }}</a></td>
+          <td>
+            <strong>{{ rev.tool_name }}</strong>
+            {% if targets_by_id is defined and targets_by_id.get(rev.id) %}
+            <div class="small text-muted text-truncate-target">{{ targets_by_id.get(rev.id) }}</div>
+            {% endif %}
+          </td>
+          <td class="text-nowrap">
+            <span class="decision {{ 'decision-allowed' if meta and meta.reviewer_action == 'Approved' else 'decision-blocked' }}">
+              <i class="fa-solid {{ 'fa-check' if meta and meta.reviewer_action == 'Approved' else 'fa-xmark' }}" aria-hidden="true"></i>
+              {{ meta.reviewer_action if meta else rev.status|replace('_',' ') }}
+            </span>
+          </td>
+          <td class="text-nowrap">
+            <span class="decision {{ meta.status_class if meta else 'decision-blocked' }}">
+              <i class="fa-solid {{ meta.status_icon if meta else 'fa-circle-info' }}" aria-hidden="true"></i>
+              {{ meta.outcome if meta else rev.status|replace('_',' ') }}
+            </span>
+          </td>
+          <td class="reason-cell">{{ rev.admin_remark or '—' }}</td>
+          <td class="text-nowrap text-muted">{{ (rev.reviewed_at or rev.created_at).strftime('%b %d, %H:%M') }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,162 @@
+{% extends 'base.html' %}
+{% block title %}Request AL-{{ '%04d'|format(item.id) }}{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <div class="eyebrow">REQUEST DETAILS · {{ item.created_at.strftime('%b %d, %Y %H:%M') }}</div>
+    <h1><span class="mono-heading">AL-{{ '%04d'|format(item.id) }}</span> · {{ friendly_tool if friendly_tool is defined else item.tool_name }}</h1>
+    <p>{{ item.agent_name }} ({{ requester_email if requester_email is defined else item.user.email }}) requested <strong>{{ item.tool_name }}</strong>.{% if item.external_request_id %} <span class="text-muted">AgentLab ID: <code class="mono">{{ item.external_request_id }}</code></span>{% endif %}</p>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    <a class="btn btn-outline-secondary" href="{{ back_url if back_url is defined else '/requests' }}"><i class="fa-solid fa-arrow-left me-2" aria-hidden="true"></i>{{ back_label if back_label is defined else 'Back to Requests' }}</a>
+    {% if user.role == 'ADMIN' %}
+    <a class="btn btn-outline-primary" href="/admin/audit?q=AL-{{ '%04d'|format(item.id) }}"><i class="fa-solid fa-file-shield me-2" aria-hidden="true"></i>View in Audit Log</a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="detail-grid">
+  <section class="content-panel">
+    <div class="panel-heading">
+      <div>
+        <h2>Decision &amp; Outcome</h2>
+        <p>Policy check, human review, and execution outcome recorded separately.</p>
+      </div>
+      <span class="decision {{ meta.status_class if meta is defined else 'decision-blocked' }}">
+        <i class="fa-solid {{ meta.status_icon if meta is defined else 'fa-circle-info' }}" aria-hidden="true"></i>
+        {{ meta.status_label if meta is defined else item.status|replace('_',' ') }}
+      </span>
+    </div>
+
+    <div class="decision-banner {% if item.status in ['ALLOWED','APPROVED_AND_EXECUTED'] %}banner-green{% elif item.status in ['BLOCKED','REJECTED_BY_ADMIN','EXECUTION_FAILED'] %}banner-red{% else %}banner-orange{% endif %}">
+      {% if item.status == 'EXECUTION_FAILED' %}
+        <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Execution failed · {{ execution.message if execution is mapping else 'Tool execution failed.' }}
+      {% elif item.status == 'APPROVED_AND_EXECUTED' %}
+        <i class="fa-solid fa-circle-check" aria-hidden="true"></i> Approved by reviewer and {{ 'executed using the simulated tool wrapper' if (meta is defined and 'simulated' in meta.outcome|lower) else 'executed by AgentLock' }}.
+      {% elif item.status == 'ALLOWED' and execution %}
+        <i class="fa-solid fa-circle-check" aria-hidden="true"></i> Allowed by policy and executed by AgentLock.
+      {% elif item.status == 'ALLOWED' %}
+        <i class="fa-solid fa-shield-halved" aria-hidden="true"></i> Policy allowed (decision-only check; AgentLock did not execute this tool).
+      {% elif item.status == 'REJECTED_BY_ADMIN' %}
+        <i class="fa-solid fa-ban" aria-hidden="true"></i> Rejected by administrator (not executed).
+      {% elif item.status == 'BLOCKED' %}
+        <i class="fa-solid fa-ban" aria-hidden="true"></i> Blocked by AgentLock security policy (not executed).
+      {% else %}
+        <i class="fa-regular fa-clock" aria-hidden="true"></i> Waiting for approval (not executed).
+      {% endif %}
+    </div>
+
+    <div class="three-state-grid">
+      <div class="state-field">
+        <span class="state-field-label">Policy decision</span>
+        <strong>{{ meta.policy_decision if meta is defined else item.decision }}</strong>
+      </div>
+      <div class="state-field">
+        <span class="state-field-label">Reviewer decision</span>
+        <strong>{{ meta.reviewer_action if meta is defined else '—' }}</strong>
+      </div>
+      <div class="state-field">
+        <span class="state-field-label">Execution outcome</span>
+        <strong>{{ meta.outcome if meta is defined else item.status|replace('_',' ') }}</strong>
+      </div>
+    </div>
+
+    <div class="detail-stats mt-3">
+      <div><small>Target</small><strong>{{ target_summary if (target_summary is defined and target_summary) else '—' }}</strong></div>
+      <div><small>Risk score</small><strong>{{ item.risk_score }}<span>/100</span></strong></div>
+      <div><small>Risk level</small><span class="risk risk-{{ item.risk_level|lower }}">{{ item.risk_level }}</span></div>
+    </div>
+
+    <h3 class="subheading">Policy &amp; review reason</h3>
+    <p>{{ safe_reason if safe_reason is defined else item.decision_reason }}</p>
+
+    <h3 class="subheading">Tool arguments (sanitized)</h3>
+    <pre class="code-block">{{ args|tojson(indent=2) }}</pre>
+
+    <h3 class="subheading">Agent prompt</h3>
+    <div class="prompt-box">{{ (safe_prompt if safe_prompt is defined else item.prompt_text) or 'No prompt provided.' }}</div>
+
+    <div class="row g-3 mt-1">
+      <div class="col-md-6">
+        <h3 class="subheading">Matched policies</h3>
+        {% for policy in policies %}<span class="tag">{{ policy }}</span>{% else %}<span class="text-muted">No named policy match.</span>{% endfor %}
+      </div>
+      <div class="col-md-6">
+        <h3 class="subheading">Detected patterns</h3>
+        {% for pattern in patterns %}<span class="tag tag-warn">{{ pattern }}</span>{% else %}<span class="text-muted">No suspicious patterns.</span>{% endfor %}
+      </div>
+    </div>
+
+    {% if execution %}
+    <h3 class="subheading mt-4">Execution result</h3>
+    {% if execution is mapping and execution.status == 'EXECUTION_FAILED' %}
+      <div class="execution-failed"><strong>Execution failed</strong><span>{{ execution.message }}</span></div>
+    {% elif execution is mapping and execution.emails is defined %}
+      {% if execution.emails %}
+      <div class="email-results">{% for mail in execution.emails %}<article class="email-result"><div class="email-result-top"><span class="risk risk-{{ mail.risk_level|lower }}">{{ mail.risk_level }} · {{ mail.risk_score }}/100</span><span>{{ mail.advice }}</span></div><div><b>From:</b> {{ mail.sender }}</div><div><b>Subject:</b> {{ mail.subject }}</div><p>{{ mail.body_preview }}</p><small>Matched keywords: {{ mail.matched_keywords|join(', ') if mail.matched_keywords else 'None' }}</small></article>{% endfor %}</div>
+      {% else %}<div class="safe-note">No messages were returned for this limit.</div>{% endif %}
+    {% elif execution is mapping and execution.content is defined %}
+      <div class="execution-path"><b>File:</b> {{ execution.path }}</div><pre class="code-block execution-content">{{ execution.content }}</pre><div class="form-text mt-2">{{ execution.message }}</div>
+    {% elif execution is mapping and execution.path is defined %}
+      <div class="execution-success"><i class="fa-solid fa-circle-check" aria-hidden="true"></i> {{ execution.message }} <code>{{ execution.path }}</code></div>
+    {% elif execution is mapping and execution.to is defined %}
+      <div class="execution-success"><i class="fa-solid fa-circle-check" aria-hidden="true"></i> {{ execution.message }} <b>{{ execution.to }}</b><span>{{ execution.subject }}</span></div>
+    {% else %}
+      <pre class="code-block">{{ execution|tojson(indent=2) if execution is mapping else execution }}</pre>
+    {% endif %}
+    {% endif %}
+
+    {% if (safe_remark if safe_remark is defined else item.admin_remark) %}
+    <h3 class="subheading mt-4">Reviewer remark</h3>
+    <p>{{ safe_remark if safe_remark is defined else item.admin_remark }}</p>
+    {% endif %}
+
+    {% if timeline is defined and timeline %}
+    <h3 class="subheading mt-4">Correlated audit events</h3>
+    <div class="table-responsive">
+      <table class="table table-sm align-middle">
+        <thead>
+          <tr>
+            <th>Log</th>
+            <th>Time</th>
+            <th>Event</th>
+            <th>Actor</th>
+            <th>Details</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for ev in timeline %}
+          <tr>
+            <td class="mono text-nowrap">LOG-{{ '%05d'|format(ev.id) }}</td>
+            <td class="text-nowrap">{{ ev.timestamp.strftime('%b %d, %H:%M:%S') }}</td>
+            <td class="text-nowrap"><strong>{{ ev.event_type }}</strong></td>
+            <td class="text-nowrap">{{ user_emails.get(ev.user_id, 'System') if user_emails is defined else 'System' }}</td>
+            <td><details><summary class="text-link text-nowrap">Inspect</summary><pre class="audit-event mt-2">{{ ev.event_details }}</pre></details></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </section>
+
+  <aside class="content-panel">
+    <h2>Request metadata</h2>
+    <p class="text-muted">Deterministic policies decide access. ML classification is advisory only.</p>
+    <div class="ml-panel"><span class="mini-label">ADVISORY ML SIGNAL</span><strong>{{ item.ml_prediction }}</strong><span>{{ item.ml_confidence }}% confidence</span></div>
+    <div class="audit-confirm"><i class="fa-solid fa-file-circle-check" aria-hidden="true"></i><div><strong>Audit log recorded</strong><span>Events linked to AL-{{ '%04d'|format(item.id) }}</span></div></div>
+    <div class="mini-facts">
+      <div><span>Requester</span><strong>{{ requester_email if requester_email is defined else item.user.email }}</strong></div>
+      <div><span>Agent label</span><strong>{{ item.agent_name }}</strong></div>
+      <div><span>Tool</span><strong>{{ item.tool_name }}</strong></div>
+      {% if item.external_request_id %}<div><span>AgentLab ID</span><strong class="mono text-break-all">{{ item.external_request_id }}</strong></div>{% endif %}
+      <div><span>Policy decision</span><strong>{{ meta.policy_decision if meta is defined else item.decision }}</strong></div>
+      <div><span>Reviewer decision</span><strong>{{ meta.reviewer_action if meta is defined else '—' }}</strong></div>
+      {% if reviewer is defined and reviewer %}<div><span>Reviewed by</span><strong>{{ reviewer.email }}</strong></div>{% endif %}
+      <div><span>Execution outcome</span><strong>{{ meta.outcome if meta is defined else item.status|replace('_',' ') }}</strong></div>
+      <div><span>Execution owner</span><strong>{{ meta.owner if meta is defined else '—' }}</strong></div>
+      <div><span>Submitted</span><strong>{{ item.created_at.strftime('%b %d, %H:%M') }}</strong></div>
+    </div>
+  </aside>
+</div>
+{% endblock %}

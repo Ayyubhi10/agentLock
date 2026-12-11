@@ -1,0 +1,77 @@
+{% extends 'base.html' %}
+{% block title %}Requests{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <div class="eyebrow">REQUEST HISTORY</div>
+    <h1>Requests</h1>
+    <p>{% if scope == 'all' and user.role == 'ADMIN' %}Showing all requests across users and AgentLab integrations.{% else %}Showing requests submitted by {{ user.email }}.{% endif %}</p>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    {% if user.role == 'ADMIN' %}
+    <a class="btn btn-outline-secondary" href="/requests?filter={{ active_filter }}&scope={{ 'mine' if scope == 'all' else 'all' }}">
+      {{ 'Show only mine' if scope == 'all' else 'Show all requests' }}
+    </a>
+    {% endif %}
+    <a class="btn btn-primary" href="/console"><i class="fa-solid fa-plus me-2" aria-hidden="true"></i>New request</a>
+  </div>
+</div>
+
+<div class="filter-pills">
+  {% for value,label in [('all','All requests'),('allowed','Allowed / Executed'),('blocked','Blocked'),('pending','Waiting for approval'),('approved','Approved'),('rejected','Rejected'),('failed','Execution failed')] %}
+  <a class="filter-pill {% if active_filter == value %}selected{% endif %}" href="/requests?filter={{ value }}{% if scope is defined %}&scope={{ scope }}{% endif %}">{{ label }}</a>
+  {% endfor %}
+</div>
+
+<section class="content-panel">
+  <div class="table-responsive">
+    <table class="table align-middle">
+      <thead>
+        <tr>
+          <th>Reference</th>
+          <th>Requested action</th>
+          <th>Risk</th>
+          <th>Current status</th>
+          <th>Reason</th>
+          <th>Time</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in requests %}
+        {% set meta = meta_by_id.get(item.id) if meta_by_id is defined else none %}
+        <tr>
+          <td class="text-nowrap">
+            <a class="mono-link" href="/requests/{{ item.id }}">AL-{{ '%04d'|format(item.id) }}</a>
+            {% if item.external_request_id %}<div class="small text-muted mono text-truncate-target" title="{{ item.external_request_id }}">{{ item.external_request_id }}</div>{% endif %}
+          </td>
+          <td>
+            <strong>{{ tools_by_id.get(item.id, item.tool_name) if tools_by_id is defined else item.tool_name }}</strong>
+            {% if targets_by_id is defined and targets_by_id.get(item.id) %}
+            <div class="small text-muted text-truncate-target">{{ targets_by_id.get(item.id) }}</div>
+            {% endif %}
+          </td>
+          <td class="text-nowrap"><span class="risk risk-{{ item.risk_level|lower }}">{{ item.risk_level }} {{ item.risk_score }}</span></td>
+          <td class="text-nowrap">
+            <span class="decision {{ meta.status_class if meta else 'decision-blocked' }}">
+              <i class="fa-solid {{ meta.status_icon if meta else 'fa-circle-info' }}" aria-hidden="true"></i>
+              {{ meta.status_label if meta else item.status|replace('_',' ') }}
+            </span>
+          </td>
+          <td class="reason-cell">{{ reasons_by_id.get(item.id, item.decision_reason) if reasons_by_id is defined else item.decision_reason }}</td>
+          <td class="text-nowrap text-muted">{{ item.created_at.strftime('%b %d, %Y %H:%M') }}</td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="6">
+            <div class="empty-state compact">
+              <h3>No matching requests</h3>
+              <p>{% if active_filter != 'all' %}Try selecting "All requests" or clearing the filter.{% elif user.role == 'ADMIN' and scope == 'mine' %}You have not submitted requests under your admin account. Switch to "Show all requests" to review AgentLab and user requests.{% else %}Submit a request from the Agent Console or AgentLab to see it here.{% endif %}</p>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

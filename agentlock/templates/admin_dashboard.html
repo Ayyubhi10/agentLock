@@ -1,0 +1,130 @@
+{% extends 'base.html' %}
+{% block title %}Overview{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <div class="eyebrow">SECURITY OVERVIEW</div>
+    <h1>Overview</h1>
+    <p>Pending approvals and recent requests across this workspace (updates on page refresh).</p>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    <a class="btn btn-outline-secondary" href="/admin/audit"><i class="fa-solid fa-file-shield me-2"></i>Audit Log</a>
+    <a class="btn btn-primary" href="/admin/test-cases"><i class="fa-solid fa-flask me-2"></i>Run security tests</a>
+  </div>
+</div>
+
+<div class="metric-grid overview-metrics">
+  <a class="metric-card metric-link metric-orange" href="/admin/approvals">
+    <div class="metric-top"><span>Pending Approvals</span><i class="fa-regular fa-clock"></i></div>
+    <strong>{{ counts.pending }}</strong>
+    <small>{% if counts.pending %}Needs review · Open Approvals →{% else %}Queue clear · Open Approvals →{% endif %}</small>
+  </a>
+  <div class="metric-card">
+    <div class="metric-top"><span>Unique Requests</span><i class="fa-solid fa-layer-group"></i></div>
+    <strong>{{ counts.total }}</strong>
+    <small>{{ counts.users }} registered accounts</small>
+  </div>
+  <div class="metric-card metric-green">
+    <div class="metric-top"><span>Allowed / Executed</span><i class="fa-solid fa-circle-check"></i></div>
+    <strong>{{ counts.allowed }}</strong>
+    <small>Policy allowed or executed</small>
+  </div>
+  <div class="metric-card metric-red">
+    <div class="metric-top"><span>Blocked / Rejected</span><i class="fa-solid fa-ban"></i></div>
+    <strong>{{ counts.blocked }}</strong>
+    <small>Stopped by policy or reviewer</small>
+  </div>
+  <div class="metric-card">
+    <div class="metric-top"><span>Reviewed Outcomes</span><i class="fa-solid fa-user-check"></i></div>
+    <strong>{{ counts.approved + counts.rejected + counts.failed }}</strong>
+    <small>{{ counts.approved }} executed · {{ counts.rejected }} rejected · {{ counts.failed }} failed</small>
+  </div>
+</div>
+
+<section class="content-panel mt-4">
+  <div class="panel-heading flex-wrap">
+    <div>
+      <h2>Recent requests</h2>
+      <p>{% if search_query %}Showing matches for "{{ search_query }}" (newest first){% else %}Newest requests first · click a reference for full policy, review, and execution details{% endif %}</p>
+    </div>
+    <form method="get" action="/admin" class="overview-search" role="search" aria-label="Search requests">
+      <div class="search-bar">
+        <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+        <input name="q" value="{{ search_query }}" placeholder="Search AL-0005, AgentLab correlation ID, or tool" aria-label="Search by AgentLock reference or AgentLab correlation ID">
+        {% if search_query %}<a class="btn btn-sm btn-light" href="/admin">Clear</a>{% endif %}
+        <button class="btn btn-sm btn-primary" type="submit">Search</button>
+      </div>
+    </form>
+  </div>
+
+  {% if recent %}
+  <div class="table-responsive">
+    <table class="table align-middle">
+      <thead>
+        <tr>
+          <th>Reference</th>
+          <th>Requested action</th>
+          <th>Current status</th>
+          <th>Time</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in recent %}
+        {% set meta = recent_meta.get(item.id) %}
+        {% set target = recent_targets.get(item.id, '') %}
+        <tr>
+          <td class="text-nowrap"><a class="mono-link" href="/requests/{{ item.id }}">AL-{{ '%04d'|format(item.id) }}</a></td>
+          <td>
+            <strong>{{ recent_tools.get(item.id, item.tool_name) }}</strong>
+            {% if target %}<div class="small text-muted text-truncate-target">{{ target }}</div>{% endif %}
+          </td>
+          <td class="text-nowrap">
+            <span class="decision {{ meta.status_class if meta else 'decision-blocked' }}">
+              <i class="fa-solid {{ meta.status_icon if meta else 'fa-circle-info' }}" aria-hidden="true"></i>
+              {{ meta.status_label if meta else item.status|replace('_',' ') }}
+            </span>
+          </td>
+          <td class="text-nowrap text-muted">{{ item.created_at.strftime('%b %d, %H:%M') }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state compact">
+    <div class="empty-icon"><i class="fa-solid fa-magnifying-glass"></i></div>
+    <h3>{% if search_query %}No matching requests{% else %}No requests yet{% endif %}</h3>
+    <p>{% if search_query %}No requests match "{{ search_query }}". Try an AgentLock reference like AL-0005, an AgentLab correlation ID, or a tool name.{% else %}Run a security test or submit a request from AgentLab to see activity here.{% endif %}</p>
+    {% if search_query %}<a class="btn btn-outline-secondary btn-sm" href="/admin">Show recent requests</a>{% endif %}
+  </div>
+  {% endif %}
+</section>
+
+<div class="chart-grid">
+  <section class="content-panel chart-panel"><div class="panel-heading"><div><h2>Decision distribution</h2><p>Current status mix across unique requests</p></div></div><div class="chart-wrap chart-doughnut"><canvas id="decisionChart" aria-label="Decision distribution chart"></canvas></div></section>
+  <section class="content-panel chart-panel"><div class="panel-heading"><div><h2>Requests by tool</h2><p>Usage across protected tools</p></div></div><div class="chart-wrap"><canvas id="toolChart" aria-label="Requests by tool chart"></canvas></div></section>
+  <section class="content-panel chart-panel chart-wide"><div class="panel-heading"><div><h2>Request volume</h2><p>Requests per day · last 7 days</p></div></div><div class="chart-wrap chart-line"><canvas id="volumeChart" aria-label="Daily request volume chart"></canvas></div></section>
+</div>
+
+<section class="content-panel mt-4">
+  <div class="panel-heading">
+    <div><h2>Email Integration</h2><p>SMTP notifications for approval and decision events.</p></div>
+    {% if email_status == 'CONNECTED' %}<span class="decision decision-allowed"><i class="fa-solid fa-circle-check"></i> Connected</span>{% else %}<span class="role-pill">Not Configured</span>{% endif %}
+  </div>
+  <div class="d-flex flex-wrap gap-4 align-items-center">
+    <div><small class="text-muted d-block">From Email</small><strong>{{ email_settings.from_email if email_settings and email_settings.from_email else 'Not set' }}</strong></div>
+    <div><small class="text-muted d-block">Notifications</small><strong>{{ 'Enabled' if email_settings and email_settings.notifications_enabled else 'Disabled' }}</strong></div>
+    <a class="btn btn-outline-primary ms-auto" href="/admin/email-settings"><i class="fa-solid fa-gear me-2"></i>Manage Email Settings</a>
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+const decisionLabels={{ decision_labels|tojson }},decisionValues={{ decision_values|tojson }},toolLabels={{ tool_labels|tojson }},toolValues={{ tool_values|tojson }},dayLabels={{ day_labels|tojson }},dayValues={{ day_values|tojson }};
+const palette={navy:'#12233f',blue:'#3478f6',green:'#18a777',red:'#e45858',orange:'#ed9b3b',grid:'#e9edf3',muted:'#5a677d'};
+new Chart(document.getElementById('decisionChart'),{type:'doughnut',data:{labels:decisionLabels,datasets:[{data:decisionValues,backgroundColor:[palette.green,palette.red,palette.orange],borderWidth:0,hoverOffset:5}]},options:{responsive:true,maintainAspectRatio:false,cutout:'68%',plugins:{legend:{position:'bottom',labels:{usePointStyle:true,boxWidth:7,padding:16,color:palette.muted,font:{family:'DM Sans, sans-serif'}}}}}});
+new Chart(document.getElementById('toolChart'),{type:'bar',data:{labels:toolLabels,datasets:[{data:toolValues,backgroundColor:palette.blue,borderRadius:5,maxBarThickness:30}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},scales:{x:{grid:{display:false},ticks:{color:palette.muted}},y:{beginAtZero:true,ticks:{precision:0,color:palette.muted},grid:{color:palette.grid}}}}});
+new Chart(document.getElementById('volumeChart'),{type:'line',data:{labels:dayLabels,datasets:[{data:dayValues,borderColor:palette.blue,backgroundColor:'rgba(52,120,246,.10)',fill:true,tension:.32,pointRadius:3,pointBackgroundColor:palette.blue}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},scales:{x:{grid:{display:false},ticks:{color:palette.muted}},y:{beginAtZero:true,ticks:{precision:0,color:palette.muted},grid:{color:palette.grid}}}}});
+</script>
+{% endblock %}
